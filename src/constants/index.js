@@ -29,6 +29,7 @@ import {
   derrick,
   eduard,
   csrfrontend,
+  releasecontroltower,
 } from '../assets';
 
 export const navLinks = [
@@ -205,7 +206,42 @@ const testimonials = [
   },
 ];
 
+// The first project is the featured one (wide card at the top of the Projects section).
 const projects = [
+  {
+    name: 'Release Control Tower [RESPONSIVE]',
+    description:
+      "An integrated release calendar that puts every team's releases on one timeline and flags problems before they happen: overlapping work, double-booked environments, changes inside blackout or freeze windows, out-of-order dependencies, and change requests with no rollback or test plan. It suggests the next window that clears every rule. [NOTE: The demo loads synthetic data for a fictional retailer.]",
+    tags: [
+      {
+        name: 'react',
+        color: 'blue-text-gradient',
+      },
+      {
+        name: 'typescript',
+        color: 'blue-text-gradient',
+      },
+      {
+        name: 'vite',
+        color: 'blue-text-gradient',
+      },
+      {
+        name: 'tailwindcss',
+        color: 'pink-text-gradient',
+      },
+      {
+        name: 'vitest',
+        color: 'green-text-gradient',
+      },
+      {
+        name: 'playwright',
+        color: 'green-text-gradient',
+      },
+    ],
+    image: releasecontroltower,
+    source_code_link: 'https://github.com/kingdomb/release-control-tower',
+    demo_link: 'https://kingdomb.github.io/release-control-tower/',
+  },
   {
     name: 'Carwash CSR Portal Front-End [RESPONSIVE]',
     description:

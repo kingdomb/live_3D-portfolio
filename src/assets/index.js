@@ -35,6 +35,7 @@ import ron from './ron.png';
 import derrick from './derrick.png';
 import eduard from './eduard.png';
 import csrfrontend from './csrfrontend.png';
+import releasecontroltower from './releasecontroltower.png';
 
 export {
   logo,
@@ -71,4 +72,5 @@ export {
   derrick,
   eduard,
   csrfrontend,
+  releasecontroltower,
 };
