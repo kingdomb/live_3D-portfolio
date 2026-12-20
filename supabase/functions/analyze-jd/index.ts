@@ -3,6 +3,10 @@ import { createClient } from "@supabase/supabase-js"
 import Anthropic from "@anthropic-ai/sdk"
 
 const anthropic = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY')! })
+
+// Model ID comes from the CLAUDE_MODEL secret so a retired model can be replaced with
+// `supabase secrets set CLAUDE_MODEL=<id>` (no code change or redeploy). Keep this default current.
+const MODEL = Deno.env.get('CLAUDE_MODEL') || 'claude-sonnet-5-5'
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -127,15 +131,27 @@ const systemPrompt = `
       }
     `
 
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5-20250929', 
-      max_tokens: 2048,
+    // Thinking is on by default on current models and counts toward max_tokens,
+    // so max_tokens leaves room for it on top of the JSON reply.
+    const response = await anthropic.beta.messages.create({
+      model: MODEL,
+      max_tokens: 8000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'medium' },
       system: systemPrompt,
       messages: [{ role: 'user', content: `Analyze the job description between the tags below.\n\n<job_description>\n${jobDescription.replace(/<\/?job_description>/gi, '')}\n</job_description>` }]
     })
 
     // Clean the response
-    let rawText = response.content[0].text;
+    if (response.stop_reason === 'refusal') {
+      throw new Error("This job description could not be analyzed. Please try a different one.")
+    }
+    // Read text blocks by type: a response can begin with thinking blocks.
+    let rawText = ''
+    for (const block of response.content) {
+      if (block.type === 'text') rawText += block.text
+    }
     rawText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
 
     return new Response(rawText, {
