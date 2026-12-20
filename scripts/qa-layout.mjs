@@ -494,6 +494,57 @@ async function runWidth(width) {
     await p.close();
   }
 
+  // Projects section: one featured card (image beside text from lg, stacked below),
+  // a grid whose last row is full, and demo / source links that are real 44px targets.
+  {
+    const p = await openPage(width);
+    await p.evaluate(() => document.getElementById('projects').scrollIntoView({ behavior: 'instant' }));
+    await p.waitForTimeout(2500); // card fade-in is staggered
+    const s = await p.evaluate(() => {
+      const box = (e) => (({ left, right, top, bottom, width, height }) => ({ left, right, top, bottom, width, height }))(e.getBoundingClientRect());
+      const featured = [...document.querySelectorAll('[data-project-featured]')];
+      const grid = document.querySelector('[data-project-grid]');
+      const cards = grid ? [...grid.querySelectorAll('[data-project-card]')].map(box) : [];
+      const f = featured[0];
+      return {
+        vw: window.innerWidth,
+        featuredCount: featured.length,
+        featuredImage: f ? box(f.querySelector('[data-project-image]')) : null,
+        featuredBody: f ? box(f.querySelector('[data-project-body]')) : null,
+        grid: grid ? box(grid) : null,
+        cards,
+        links: [...document.querySelectorAll('#projects ~ * a[data-project-link]')].map((a) => ({ ...box(a), kind: a.dataset.projectLink, href: a.href, target: a.target })),
+        images: [...document.querySelectorAll('[data-project-image] img')].map((i) => ({ ok: i.complete && i.naturalWidth > 0, alt: i.alt })),
+      };
+    });
+    const hasLayout = s.featuredCount === 1 && s.cards.length >= 1;
+    check(width, hasLayout, 'projects: 1 featured card + grid', `featured ${s.featuredCount}, grid cards ${s.cards.length}`);
+    if (hasLayout) {
+      const img = s.featuredImage;
+      const body = s.featuredBody;
+      const sideBySide = body.left >= img.right - 1 && Math.abs(body.top - img.top) < img.height;
+      const stacked = body.top >= img.bottom - 1;
+      check(width, width >= LG ? sideBySide : stacked, 'projects: featured side-by-side from lg, stacked below', JSON.stringify({ img, body }));
+      const lastTop = Math.max(...s.cards.map((c) => Math.round(c.top)));
+      const lastRow = s.cards.filter((c) => Math.round(c.top) === lastTop);
+      const rowLeft = Math.min(...lastRow.map((c) => c.left));
+      const rowRight = Math.max(...lastRow.map((c) => c.right));
+      const full = Math.abs(rowLeft - s.grid.left) <= 1 && Math.abs(rowRight - s.grid.right) <= 1;
+      check(width, full, 'projects: last grid row is full', `last row ${Math.round(rowLeft)}-${Math.round(rowRight)} vs grid ${Math.round(s.grid.left)}-${Math.round(s.grid.right)}`);
+      const total = s.cards.length + 1;
+      const demo = s.links.filter((l) => l.kind === 'demo');
+      const source = s.links.filter((l) => l.kind === 'source');
+      check(width, demo.length === total && source.length === total && s.links.every((l) => l.target === '_blank' && /^https:/.test(l.href)), 'projects: demo + source link on every card', `${demo.length} demo, ${source.length} source, ${total} cards`);
+      const small = s.links.filter((l) => l.width < 44 || l.height < 44 || l.left < 0 || l.right > s.vw);
+      check(width, small.length === 0, 'projects: links >= 44px and inside viewport', JSON.stringify(small));
+      check(width, s.images.length === total && s.images.every((i) => i.ok && i.alt), 'projects: screenshots loaded with alt text', JSON.stringify(s.images));
+      say(`[${width}] projects: featured image ${Math.round(img.width)}x${Math.round(img.height)}, body at x=${Math.round(body.left)} y=${Math.round(body.top)} | grid ${s.cards.length} cards, widths ${s.cards.map((c) => Math.round(c.width)).join('/')} | links min ${Math.round(Math.min(...s.links.map((l) => l.height)))}px tall`);
+      const section = p.locator('#projects >> xpath=ancestor::section[1]');
+      await section.screenshot({ path: `${OUT}/projects-${width}.png` });
+    }
+    await p.close();
+  }
+
   // Whole-page overflow: every route, then the home page with the mobile menu open and with the chat panel open.
   for (const route of ROUTES) {
     const p = await browser.newPage({ viewport: { width, height: HEIGHT } });
