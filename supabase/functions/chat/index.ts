@@ -10,6 +10,10 @@ const corsHeaders = {
 
 const anthropic = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY')! })
 
+// Model ID comes from the CLAUDE_MODEL secret so a retired model can be replaced with
+// `supabase secrets set CLAUDE_MODEL=<id>` (no code change or redeploy). Keep this default current.
+const MODEL = Deno.env.get('CLAUDE_MODEL') || 'claude-sonnet-5-5'
+
 serve(async (req) => {
   // Handle CORS preflight request
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -103,10 +107,14 @@ serve(async (req) => {
       Tone: Professional, honest, and direct, pleasant, and positive. If the answer isn't in the data, say "${candidateName}'s records don't mention that."
     `
 
-    // 3. Call Claude (Using the working model ID)
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5-20250929',
-      max_tokens: 500,
+    // 3. Call Claude. Thinking is on by default on current models and counts toward
+    // max_tokens, so max_tokens leaves room for it on top of the reply.
+    const response = await anthropic.beta.messages.create({
+      model: MODEL,
+      max_tokens: 2000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'low' },
       system: systemPrompt,
       messages: [
         ...(history || []), // Handle empty history safely
@@ -114,7 +122,16 @@ serve(async (req) => {
       ]
     })
 
-    return new Response(JSON.stringify({ reply: response.content[0].text }), {
+    if (response.stop_reason === 'refusal') {
+      throw new Error("Sorry, I can't answer that one. Please try a different question.")
+    }
+    // Read text blocks by type: a response can begin with thinking blocks.
+    let reply = ''
+    for (const block of response.content) {
+      if (block.type === 'text') reply += block.text
+    }
+
+    return new Response(JSON.stringify({ reply }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     })
 
