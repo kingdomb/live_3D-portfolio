@@ -27,6 +27,7 @@ const LAUNCHER_SHOT_WIDTHS = [320, 390, 768, 1280, 1920];
 const CHAT_PANEL_SHOT_WIDTHS = [320, 360, 390];
 const CONTACT_SHOT_WIDTHS = [320, 360, 390, 768];
 const SCROLLED_NAV_WIDTHS = [360, 768, 1280];
+const ANALYZER_ERROR_WIDTHS = [390, 1280];
 // Gap between two boxes (0 if they overlap).
 const boxGap = (a, b) => Math.max(0, a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
 const overlaps = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
@@ -543,6 +544,41 @@ async function runWidth(width) {
       await section.screenshot({ path: `${OUT}/projects-${width}.png` });
     }
     await p.close();
+  }
+
+  // JD analyzer errors: the page shows the function's own plain-language message (and a
+  // connection message when the request never arrives), never raw JSON or a generic line.
+  if (ANALYZER_ERROR_WIDTHS.includes(width)) {
+    const friendly = 'This feature is offline because the AI model it runs on has been retired. Please let the site owner know.';
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    const scenarios = [
+      {
+        label: 'analyzer shows the function\'s error message',
+        handle: (route) => route.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: friendly, code: 'model_unavailable' }) }),
+        expect: (text) => text === friendly,
+      },
+      {
+        label: 'analyzer explains a failed connection',
+        handle: (route) => route.abort('connectionrefused'),
+        expect: (text) => /connection/i.test(text) && !/[{}]/.test(text),
+      },
+    ];
+    for (const sc of scenarios) {
+      const p = await openPage(width);
+      await p.route('**/functions/v1/analyze-jd', (route) =>
+        route.request().method() === 'OPTIONS' ? route.fulfill({ status: 200, headers: cors, body: 'ok' }) : sc.handle(route));
+      const box = p.getByPlaceholder('Paste Job Description here...');
+      await box.scrollIntoViewIfNeeded();
+      await box.fill('Release Manager, 5+ years.');
+      await p.getByRole('button', { name: 'Analyze Fit' }).click();
+      const alert = p.locator('[data-analyzer-error]');
+      const text = await alert.waitFor({ timeout: 10000 }).then(() => alert.innerText(), () => null);
+      const r = text === null ? null : await alert.evaluate((e) => (({ left, right }) => ({ left, right, vw: window.innerWidth }))(e.getBoundingClientRect()));
+      check(width, text !== null && sc.expect(text.trim()) && r.left >= 0 && r.right <= r.vw, sc.label, JSON.stringify({ text, r }));
+      say(`[${width}] ${sc.label}: ${JSON.stringify(text)}`);
+      if (text !== null && sc === scenarios[0]) await alert.screenshot({ path: `${OUT}/analyzer-error-${width}.png` });
+      await p.close();
+    }
   }
 
   // Whole-page overflow: every route, then the home page with the mobile menu open and with the chat panel open.
