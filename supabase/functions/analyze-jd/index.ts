@@ -1,6 +1,8 @@
 import { serve } from "std/http/server.ts"
 import { createClient } from "@supabase/supabase-js"
 import Anthropic from "@anthropic-ai/sdk"
+import { describeError, UserFacingError } from "../_shared/errors.ts"
+import { countOnSuccess, type RequestLog } from "../_shared/requestLog.ts"
 
 const anthropic = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY')! })
 
@@ -19,10 +21,16 @@ serve(async (req) => {
     // --- INPUT LIMITS START ---
     const MAX_JD_CHARS = 35000
     const bodyText = await req.text()
-    if (bodyText.length > 60000) throw new Error("Request too large.")
-    const { jobDescription } = JSON.parse(bodyText)
-    if (typeof jobDescription !== 'string' || jobDescription.trim().length === 0) throw new Error("Please paste a job description.")
-    if (jobDescription.length > MAX_JD_CHARS) throw new Error(`Job description too long (max ${MAX_JD_CHARS.toLocaleString()} characters).`)
+    if (bodyText.length > 60000) throw new UserFacingError("That job description is too long. Please shorten it and try again.", 413, "too_large")
+    let jobDescription: unknown
+    try {
+      jobDescription = JSON.parse(bodyText).jobDescription
+    } catch {
+      throw new UserFacingError("The request could not be read. Please reload the page and try again.")
+    }
+    if (typeof jobDescription !== 'string' || jobDescription.trim().length === 0) throw new UserFacingError("Please paste a job description.")
+    if (jobDescription.length > MAX_JD_CHARS) throw new UserFacingError(`That job description is too long (max ${MAX_JD_CHARS.toLocaleString()} characters). Please shorten it and try again.`, 413, "too_large")
+    const jd = jobDescription
     // --- INPUT LIMITS END ---
 
     const supabaseClient = createClient(
@@ -52,18 +60,28 @@ serve(async (req) => {
       .gt('created_at', yesterday);
 
     if (ipCount === null || totalCount === null) {
-      throw new Error("Rate limit check failed. Please try again later.");
+      throw new UserFacingError("The daily limit could not be checked right now. Please try again in a few minutes.", 503, "service_busy");
     }
     if (totalCount >= GLOBAL_DAILY_LIMIT) {
-      throw new Error("This demo has reached its daily capacity. Please try again tomorrow.");
+      throw new UserFacingError("This demo has reached its daily capacity. Please try again tomorrow.", 429, "rate_limited");
     }
     // LIMIT: 5 Analyses per day per IP
     if (ipCount >= PER_IP_DAILY_LIMIT) {
-      throw new Error("Daily analysis limit reached (3/day). Please try again tomorrow.");
+      throw new UserFacingError("You have reached the daily limit of 3 analyses. Please try again tomorrow.", 429, "rate_limited");
     }
 
-    await supabaseClient.from('request_logs').insert({ ip_address: clientIP, function_name: 'analyze-jd' });
+    // Counted before the model call and removed again if it fails, so only
+    // successful requests count against the daily limit.
+    const requestLog: RequestLog = {
+      record: async () => {
+        const { data } = await supabaseClient.from('request_logs').insert({ ip_address: clientIP, function_name: 'analyze-jd' }).select('id').single()
+        return data?.id ?? null
+      },
+      remove: async (id) => { await supabaseClient.from('request_logs').delete().eq('id', id) },
+    }
     // --- RATE LIMIT CHECK END ---
+
+    const rawText = await countOnSuccess(requestLog, async () => {
 
     // 1. Fetch ALL Context
     const { data: profile } = await supabaseClient.from('candidate_profile').select('*').single()
@@ -140,12 +158,12 @@ const systemPrompt = `
       fallbacks: 'default',
       output_config: { effort: 'medium' },
       system: systemPrompt,
-      messages: [{ role: 'user', content: `Analyze the job description between the tags below.\n\n<job_description>\n${jobDescription.replace(/<\/?job_description>/gi, '')}\n</job_description>` }]
+      messages: [{ role: 'user', content: `Analyze the job description between the tags below.\n\n<job_description>\n${jd.replace(/<\/?job_description>/gi, '')}\n</job_description>` }]
     })
 
     // Clean the response
     if (response.stop_reason === 'refusal') {
-      throw new Error("This job description could not be analyzed. Please try a different one.")
+      throw new UserFacingError("This job description could not be analyzed. Please try a different one.", 422, "declined")
     }
     // Read text blocks by type: a response can begin with thinking blocks.
     let rawText = ''
@@ -154,13 +172,24 @@ const systemPrompt = `
     }
     rawText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
 
+    // The page expects JSON; a cut-off or malformed reply is a failure, not a result.
+    try {
+      JSON.parse(rawText)
+    } catch {
+      throw new UserFacingError("The analysis came back incomplete. Please try again.", 502, "bad_model_output")
+    }
+    return rawText
+    })
+
     return new Response(rawText, {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    // Full detail goes to the function logs; the visitor gets a plain-language message.
+    console.error('analyze-jd failed:', error)
+    const { message, status, code } = describeError(error)
+    return new Response(JSON.stringify({ error: message, code }), {
+      status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
 })
