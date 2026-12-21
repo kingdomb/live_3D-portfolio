@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { getFunctionErrorMessage } from '../lib/functionError';
 import ReactMarkdown from 'react-markdown';
 import { motion } from 'framer-motion';
 
@@ -23,7 +24,12 @@ export default function JDAnalyzer() {
       setAnalysis(data);
     } catch (err) {
       console.error(err);
-      setError('Failed to analyze. Please try again.');
+      setError(
+        await getFunctionErrorMessage(
+          err,
+          'The analysis could not be completed. Please try again in a few minutes.'
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -88,7 +94,11 @@ export default function JDAnalyzer() {
 
       {/* Error Message */}
       {error && (
-        <div className='p-4 bg-red-900/30 border border-red-500/50 rounded-lg text-red-200 text-center mb-6'>
+        <div
+          role='alert'
+          data-analyzer-error=''
+          className='p-4 bg-red-900/30 border border-red-500/50 rounded-lg text-red-200 text-center mb-6'
+        >
           {error}
         </div>
       )}

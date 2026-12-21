@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { getFunctionErrorMessage } from '../lib/functionError';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 
@@ -48,14 +49,11 @@ export default function ChatInterface() {
       ]);
     } catch (error) {
       console.error('Chat error:', error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content:
-            "Sorry, I'm having trouble connecting to my brain right now. Please try again.",
-        },
-      ]);
+      const content = await getFunctionErrorMessage(
+        error,
+        "Sorry, I'm having trouble connecting to my brain right now. Please try again."
+      );
+      setMessages((prev) => [...prev, { role: 'assistant', content }]);
     } finally {
       setLoading(false);
     }

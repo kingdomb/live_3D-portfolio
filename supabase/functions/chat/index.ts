@@ -1,6 +1,8 @@
 import { serve } from "std/http/server.ts"
 import { createClient } from "@supabase/supabase-js"
 import Anthropic from "@anthropic-ai/sdk"
+import { describeError, UserFacingError } from "../_shared/errors.ts"
+import { countOnSuccess, type RequestLog } from "../_shared/requestLog.ts"
 
 // FIX: Define headers here instead of importing them
 const corsHeaders = {
@@ -43,8 +45,18 @@ serve(async (req) => {
       });
     }
 
-    await supabaseClient.from('request_logs').insert({ ip_address: clientIP, function_name: 'chat' });
+    // Counted before the model call and removed again if it fails, so only
+    // successful requests count against the daily limit.
+    const requestLog: RequestLog = {
+      record: async () => {
+        const { data } = await supabaseClient.from('request_logs').insert({ ip_address: clientIP, function_name: 'chat' }).select('id').single()
+        return data?.id ?? null
+      },
+      remove: async (id) => { await supabaseClient.from('request_logs').delete().eq('id', id) },
+    }
     // --- RATE LIMIT CHECK END ---
+
+    const reply = await countOnSuccess(requestLog, async () => {
 
     // 1. Fetch Context
     const { data: profile } = await supabaseClient.from('candidate_profile').select('*').single()
@@ -123,22 +135,26 @@ serve(async (req) => {
     })
 
     if (response.stop_reason === 'refusal') {
-      throw new Error("Sorry, I can't answer that one. Please try a different question.")
+      throw new UserFacingError("Sorry, I can't answer that one. Please try a different question.", 422, "declined")
     }
     // Read text blocks by type: a response can begin with thinking blocks.
     let reply = ''
     for (const block of response.content) {
       if (block.type === 'text') reply += block.text
     }
+    return reply
+    })
 
     return new Response(JSON.stringify({ reply }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     })
 
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    // Full detail goes to the function logs; the visitor gets a plain-language message.
+    console.error('chat failed:', error)
+    const { message, status, code } = describeError(error)
+    return new Response(JSON.stringify({ error: message, code }), {
+      status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
 })
